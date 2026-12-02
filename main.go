@@ -12,6 +12,10 @@ import (
 )
 
 func main() {
+	if len(os.Getenv("SECRET_KEY")) < 32 {
+		log.Fatal("SECRET_KEY must be set and at least 32 characters long")
+	}
+
 	port := os.Getenv("PORT")
 
 	if port == "" {
@@ -21,23 +25,24 @@ func main() {
 	app := controllers.NewApplication(database.ProductData(database.Client, "products"), database.UserData(database.Client, "users"))
 
 	router := gin.New()
-	router.Use(gin.Logger())
+	router.Use(gin.Logger(), gin.Recovery())
 
 	routes.UserRoutes(router)
 
-	router.Use(middleware.Authenicate())
+	auth := router.Group("/", middleware.Authenicate())
 
-	router.GET("/addtocart", app.AddToCart())
-	router.GET("/removeitem", app.RemoveItem())
-	router.GET("/viewcart", app.ViewCart())
+	auth.POST("/admin/add-product", middleware.RequireAdmin(), controllers.AdminAddProduct())
 
-	router.POST("/addaddress", controllers.AddAddress())
-	router.PUT("/edithomeaddress", controllers.EditAddress())
-	// router.PUT("/editworkaddress", controllers.EditWorkAddress())
-	router.GET("/deleteaddresses", controllers.DeleteAddress())
+	auth.POST("/addtocart", app.AddToCart())
+	auth.DELETE("/removeitem", app.RemoveItem())
+	auth.GET("/viewcart", app.ViewCart())
 
-	router.GET("/cartcheckout", app.BuyFromCart())
-	router.GET("/instantbuy", app.InstantBuy())
+	auth.POST("/addaddress", controllers.AddAddress())
+	auth.PUT("/edithomeaddress", controllers.EditAddress())
+	auth.DELETE("/deleteaddresses", controllers.DeleteAddress())
+
+	auth.POST("/cartcheckout", app.BuyFromCart())
+	auth.POST("/instantbuy", app.InstantBuy())
 
 	log.Fatal(router.Run(":" + port))
 

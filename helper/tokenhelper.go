@@ -2,7 +2,6 @@ package helper
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
 	"time"
@@ -25,7 +24,9 @@ type SignedDetails struct {
 
 var UserCollection *mongo.Collection = database.UserData(database.Client, "users")
 
-var SECRET_KEY string = os.Getenv("SECRET_KEY")
+func secretKey() []byte {
+	return []byte(os.Getenv("SECRET_KEY"))
+}
 
 func GenerateToken(email string, firstName string, lastName string, uid string) (signedToken string, signedRefreshToken string, err error) {
 	claims := &SignedDetails{
@@ -48,19 +49,19 @@ func GenerateToken(email string, firstName string, lastName string, uid string) 
 		},
 	}
 
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(SECRET_KEY))
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(secretKey())
 
 	if err != nil {
-		log.Fatal(err)
+		return "", "", err
 	}
 
-	refreshToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims).SignedString([]byte(SECRET_KEY))
+	refreshToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims).SignedString(secretKey())
 
 	if err != nil {
-		log.Fatal(err)
+		return "", "", err
 	}
 
-	return token, refreshToken, err
+	return token, refreshToken, nil
 }
 
 func UpdateAllTokens(signedToken string, signedRefreshToken string, userId string) {
@@ -89,7 +90,7 @@ func UpdateAllTokens(signedToken string, signedRefreshToken string, userId strin
 	}, &opt)
 
 	if err != nil {
-		log.Panic(err)
+		log.Println(err)
 	}
 
 }
@@ -98,25 +99,21 @@ func ValidateToken(signedToken string) (claims *SignedDetails, msg string) {
 
 	token, err := jwt.ParseWithClaims(
 		signedToken, &SignedDetails{}, func(token *jwt.Token) (interface{}, error) {
-			return []byte(SECRET_KEY), nil
+			return secretKey(), nil
 		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithExpirationRequired(),
 	)
 
-	if err != nil {
-		msg = err.Error()
+	if err != nil || !token.Valid {
+		msg = "Invalid or expired token"
 		return
 	}
 
 	claims, ok := token.Claims.(*SignedDetails)
 
 	if !ok {
-		msg = fmt.Sprintf("The token is invalid!")
-		msg = err.Error()
-		return
-	}
-
-	if claims.ExpiresAt.Time.Before(time.Now()) {
-		msg = fmt.Sprintf("Token is expired")
+		msg = "Invalid or expired token"
 		return
 	}
 

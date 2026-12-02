@@ -1,16 +1,19 @@
 services:
   mongo:
-    image: mongo:latest
+    image: mongo:7
     ports:
-      - 27017:27017
+      - 127.0.0.1:27017:27017
     environment:
-      MONGO_INIT_ROOT_USERNAME: development
-      MONGO_INIT_ROOT_PASSWORD: testpassword
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
   mongo-express:
-    image: mongo-express:latest
+    image: mongo-express:1.0.2
     ports:
-      - 8081:8081
+      - 127.0.0.1:8081:8081
     environment:
-      ME_CONFIG_MONGO_INIT_ROOT_USERNAME: development
-      ME_MONGO_INIT_ROOT_PASSWORD: development
-      ME_CONFIG_MONGODB_URL: mongodb://development:testpassword@mongo:27017/
+      ME_CONFIG_MONGODB_URL: mongodb://${MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD}@mongo:27017/
+      ME_CONFIG_BASICAUTH: "true"
+      ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_EXPRESS_USERNAME}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASSWORD}
+    depends_on:
+      - mongo

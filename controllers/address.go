@@ -2,7 +2,7 @@ package controllers
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"net/http"
 	"time"
 
@@ -12,124 +12,82 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
+func currentUserObjectID(c *gin.Context) (primitive.ObjectID, bool) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		return primitive.NilObjectID, false
+	}
+
+	id, err := primitive.ObjectIDFromHex(userID)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid user"})
+		return primitive.NilObjectID, false
+	}
+
+	return id, true
+}
+
 func AddAddress() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var ctx, cancel = context.WithTimeout(context.Background(), 100*time.Second)
+		var ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		user_id := c.Query("id")
-		if user_id == "" {
-			c.Header("Content-Type", "application/json")
-			c.JSON(http.StatusNotFound, gin.H{"Error": "Invalid search index!"})
-			c.Abort()
+		userID, ok := currentUserObjectID(c)
+		if !ok {
 			return
-		}
-
-		address, err := primitive.ObjectIDFromHex(user_id)
-
-		if err != nil {
-			c.IndentedJSON(500, "Internal Server Error")
 		}
 
 		var userAddress models.Address
 
-		userAddress.Address_ID = primitive.NewObjectID()
-
-		if err = c.BindJSON(&userAddress); err != nil {
-			c.IndentedJSON(http.StatusNotAcceptable, err.Error())
+		if err := c.BindJSON(&userAddress); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 			return
 		}
 
+		userAddress.Address_ID = primitive.NewObjectID()
+
 		var user models.User
 
-		err = UserCollection.FindOne(ctx, bson.D{{Key: "_id", Value: address}}).Decode(&user)
-
-		if err != nil {
-			c.IndentedJSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		if err := UserCollection.FindOne(ctx, bson.M{"_id": userID}).Decode(&user); err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
 			return
 		}
 
 		if len(user.Address_details) > 0 {
-			c.IndentedJSON(http.StatusBadRequest, gin.H{"error": "User already has an address. Please edit to change your address!"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "User already has an address. Please edit to change your address!"})
 			return
 		}
 
-		filter := bson.M{"_id": address}
+		update := bson.M{"$push": bson.M{"address": userAddress}}
 
-		update := bson.M{
-			"$push": bson.M{
-				"address_details": userAddress,
-			},
-		}
-
-		_, err = UserCollection.UpdateOne(ctx, filter, update)
-
-		if err != nil {
-			fmt.Println(err)
-			c.IndentedJSON(http.StatusInternalServerError, "Error updating address")
+		if _, err := UserCollection.UpdateOne(ctx, bson.M{"_id": userID}, update); err != nil {
+			log.Println(err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Error updating address"})
 			return
 		}
 
-		// var addressInfo []bson.M
-		// if err = pointcursor.All(ctx, &addressInfo); err != nil {
-
-		// 	panic(err)
-		// }
-
-		// var size int32
-
-		// for _, address_no := range addressInfo {
-		// 	count := address_no["count"]
-		// 	size = count.(int32)
-		// }
-
-		// if size < 2 {
-		// 	filter := bson.D{primitive.E{Key: "_id", Value: address}}
-
-		// 	update := bson.D{{Key: "$push", Value: bson.D{primitive.E{Key: "address", Value: addresses}}}}
-
-		// 	_, err := UserCollection.UpdateOne(ctx, filter, update)
-
-		// 	if err != nil {
-		// 		fmt.Println(err)
-		// 		return
-		// 	}
-		// 	c.IndentedJSON(200, "Address added successfully")
-		// } else {
-		// 	c.IndentedJSON(400, "Only two addressees allowed")
-		// }
-
-		c.IndentedJSON(200, "Address added successfully")
+		c.JSON(http.StatusOK, gin.H{"message": "Address added successfully"})
 	}
 }
 
 func EditAddress() gin.HandlerFunc {
 	return func(c *gin.Context) {
-
-		var ctx, cancel = context.WithTimeout(context.Background(), 100*time.Second)
+		var ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		user_id := c.Query("id")
-		if user_id == "" {
-			c.Header("Content-Type", "application/json")
-			c.JSON(http.StatusNotFound, gin.H{"Error": "Invalid search index!"})
-			c.Abort()
+		userID, ok := currentUserObjectID(c)
+		if !ok {
 			return
-		}
-
-		usert_id, err := primitive.ObjectIDFromHex(user_id)
-
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error while converting the user id"})
 		}
 
 		var editaddress models.Address
 
 		if err := c.BindJSON(&editaddress); err != nil {
-			c.IndentedJSON(http.StatusBadRequest, err.Error())
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+			return
 		}
 
-		filter := bson.D{{Key: "_id", Value: usert_id}}
+		filter := bson.M{"_id": userID, "address.0": bson.M{"$exists": true}}
 
 		update := bson.D{{Key: "$set", Value: bson.D{
 			{Key: "address.0.house_name", Value: editaddress.House},
@@ -138,100 +96,41 @@ func EditAddress() gin.HandlerFunc {
 			{Key: "address.0.pincode", Value: editaddress.Pincode},
 		}}}
 
-		_, err = UserCollection.UpdateOne(ctx, filter, update)
+		result, err := UserCollection.UpdateOne(ctx, filter, update)
 
 		if err != nil {
+			log.Println(err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Something went wrong"})
 			return
 		}
 
-		c.IndentedJSON(200, "Address added successfully")
+		if result.MatchedCount == 0 {
+			c.JSON(http.StatusNotFound, gin.H{"error": "No address to edit. Please add an address first!"})
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{"message": "Address updated successfully"})
 	}
 }
 
-// func EditWorkAddress() gin.HandlerFunc {
-// 	return func(c *gin.Context) {
-// 		var ctx, cancel = context.WithTimeout(context.Background(), 100*time.Second)
-// 		defer cancel()
-
-// 		user_id := c.Query("id")
-// 		if user_id == "" {
-// 			c.Header("Content-Type", "application/json")
-// 			c.JSON(http.StatusNotFound, gin.H{"Error": "Invalid search index!"})
-// 			c.Abort()
-// 			return
-// 		}
-
-// 		usert_id, err := primitive.ObjectIDFromHex(user_id)
-
-// 		if err != nil {
-// 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error while converting the user id"})
-// 		}
-
-// 		var editaddress models.Address
-
-// 		if err := c.BindJSON(&editaddress); err != nil {
-// 			c.IndentedJSON(http.StatusBadRequest, err.Error())
-// 		}
-
-// 		filter := bson.D{{Key: "_id", Value: usert_id}}
-// 		update := bson.D{{Key: "$set", Value: bson.D{
-// 			{Key: "address.1.house_name", Value: editaddress.House},
-// 			{Key: "address.1.street_name", Value: editaddress.Street},
-// 			{Key: "address.1.city_name", Value: editaddress.City},
-// 			{Key: "address.1.pincode", Value: editaddress.Pincode},
-// 		}}}
-
-// 		_, err = UserCollection.UpdateOne(ctx, filter, update)
-
-// 		if err != nil {
-// 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Something went wrong"})
-// 			return
-// 		}
-
-// 		c.JSON(http.StatusOK, gin.H{"error": "Successfully updated the work address"})
-// 	}
-// }
-
 func DeleteAddress() gin.HandlerFunc {
 	return func(c *gin.Context) {
-
-		var ctx, cancel = context.WithTimeout(context.Background(), 100*time.Second)
+		var ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		user_id := c.Query("id")
-		if user_id == "" {
-			c.Header("Content-Type", "application/json")
-			c.JSON(http.StatusNotFound, gin.H{"Error": "Invalid search index!"})
-			c.Abort()
+		userID, ok := currentUserObjectID(c)
+		if !ok {
 			return
 		}
 
-		addresses := make([]models.Address, 0)
-		usert_id, err := primitive.ObjectIDFromHex(user_id)
+		update := bson.M{"$set": bson.M{"address": make([]models.Address, 0)}}
 
-		if err != nil {
-			c.IndentedJSON(500, "Internal Server Error")
-		}
-
-		filter := bson.D{primitive.E{Key: "_id", Value: usert_id}}
-
-		update := bson.D{
-			primitive.E{
-				Key: "$set",
-				Value: bson.D{
-					primitive.E{Key: "address", Value: addresses},
-				},
-			},
-		}
-		_, err = UserCollection.UpdateOne(ctx, filter, update)
-
-		if err != nil {
-			c.IndentedJSON(404, "wrong command")
+		if _, err := UserCollection.UpdateOne(ctx, bson.M{"_id": userID}, update); err != nil {
+			log.Println(err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not delete the address"})
 			return
 		}
 
-		c.IndentedJSON(200, "Successfully delete the address!")
-
+		c.JSON(http.StatusOK, gin.H{"message": "Successfully deleted the address!"})
 	}
 }

@@ -2,9 +2,11 @@ package controllers
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -40,7 +42,7 @@ func VerifyPassword(userPassword string, providedPassword string) (bool, string)
 	msg := ""
 
 	if err != nil {
-		msg = fmt.Sprintf("Password is incorrect!")
+		msg = "Email or password is incorrect"
 		check = false
 	}
 
@@ -55,7 +57,7 @@ func SignUp() gin.HandlerFunc {
 		var user models.User
 
 		if err := c.BindJSON(&user); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 			return
 		}
 
@@ -89,7 +91,11 @@ func SignUp() gin.HandlerFunc {
 		user.ID = primitive.NewObjectID()
 		user.User_id = user.ID.Hex()
 
-		var token, refreshToken, _ = helper.GenerateToken(*user.Email, *user.First_name, *user.Last_name, user.User_id)
+		token, refreshToken, err := helper.GenerateToken(*user.Email, *user.First_name, *user.Last_name, user.User_id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "User was not created. Please try again!"})
+			return
+		}
 
 		user.Token = &token
 		user.Refresh_Token = &refreshToken
@@ -120,32 +126,42 @@ func Login() gin.HandlerFunc {
 		var user models.User
 		var foundUser models.User
 
-		if err := c.BindJSON(&user); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		if err := c.BindJSON(&user); err != nil || user.Email == nil || user.Password == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Email and password are required"})
 			return
 		}
 
-		err := UserCollection.FindOne(ctx, bson.M{"email": user.Email}).Decode(&foundUser)
+		err := UserCollection.FindOne(ctx, bson.M{"email": *user.Email}).Decode(&foundUser)
 
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "User was not found!"})
+		if err != nil || foundUser.Password == nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Email or password is incorrect"})
 			return
 		}
 
 		passwordIsValid, msg := VerifyPassword(*user.Password, *foundUser.Password)
 
 		if !passwordIsValid {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": msg})
+			c.JSON(http.StatusUnauthorized, gin.H{"error": msg})
 			return
 		}
 
-		token, refreshToken, _ := helper.GenerateToken(*foundUser.Email, *foundUser.First_name, *foundUser.Last_name, foundUser.User_id)
+		token, refreshToken, err := helper.GenerateToken(*foundUser.Email, *foundUser.First_name, *foundUser.Last_name, foundUser.User_id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Login failed"})
+			return
+		}
 
-		c.SetCookie("token", token, 3600, "/", "", false, true)
+		c.SetSameSite(http.SameSiteStrictMode)
+		c.SetCookie("token", token, 3600, "/", "", os.Getenv("COOKIE_SECURE") != "false", true)
 
 		helper.UpdateAllTokens(token, refreshToken, foundUser.User_id)
 
-		c.JSON(http.StatusFound, foundUser)
+		c.JSON(http.StatusOK, gin.H{
+			"user_id":    foundUser.User_id,
+			"email":      foundUser.Email,
+			"first_name": foundUser.First_name,
+			"last_name":  foundUser.Last_name,
+		})
 	}
 }
 
@@ -157,7 +173,13 @@ func AdminAddProduct() gin.HandlerFunc {
 		var product models.Product
 
 		if err := c.BindJSON(&product); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+			return
+		}
+
+		if product.Product_name == nil || strings.TrimSpace(*product.Product_name) == "" || product.Price == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "product_name and price are required"})
+			return
 		}
 
 		product.Product_ID = primitive.NewObjectID()
@@ -169,7 +191,7 @@ func AdminAddProduct() gin.HandlerFunc {
 			return
 		}
 
-		c.JSON(http.StatusOK, "Successfully added")
+		c.JSON(http.StatusCreated, gin.H{"message": "Successfully added", "product_id": product.Product_ID.Hex()})
 
 	}
 }
@@ -218,7 +240,7 @@ func SearchProductByQuery() gin.HandlerFunc {
 
 		queryParam := c.Query("name")
 
-		if queryParam == "" {
+		if queryParam == "" || len(queryParam) > 100 {
 			log.Println("Query is empty")
 			c.Header("Content-Type", "application/json")
 			c.JSON(http.StatusNotFound, gin.H{"Error": "Invalid search index!"})
@@ -226,7 +248,7 @@ func SearchProductByQuery() gin.HandlerFunc {
 			return
 		}
 
-		searchquerydb, err := ProductCollection.Find(ctx, bson.M{"product_name": bson.M{"$regex": queryParam, "$options": "i"}})
+		searchquerydb, err := ProductCollection.Find(ctx, bson.M{"product_name": bson.M{"$regex": regexp.QuoteMeta(queryParam), "$options": "i"}})
 
 		if err != nil {
 			c.IndentedJSON(404, "not found, something went wrong")

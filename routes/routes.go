@@ -8,7 +8,6 @@ import (
 func UserRoutes(incomingRoutes *gin.Engine) {
 	incomingRoutes.POST("/users/signup", controllers.SignUp())
 	incomingRoutes.POST("/users/login", controllers.Login())
-	incomingRoutes.POST("/admin/add-product", controllers.AdminAddProduct())
 	incomingRoutes.GET("/users/product-view", controllers.ProductViewer())
 	incomingRoutes.GET("/users/search", controllers.SearchProductByQuery())
 }
