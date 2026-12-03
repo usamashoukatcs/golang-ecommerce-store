@@ -1,5 +1,7 @@
 # Go E-commerce Store API
 
+[![CI](https://github.com/usamashoukatcs/golang-ecommerce-store/actions/workflows/ci.yml/badge.svg)](https://github.com/usamashoukatcs/golang-ecommerce-store/actions/workflows/ci.yml)
+
 An e-commerce backend in Go with Gin and MongoDB: user accounts, product catalogue, cart, address and orders.
 
 ## Features
@@ -60,14 +62,23 @@ go run .                    # API on PORT (default 8000)
 - Search input is escaped before it's used in a MongoDB regex, and is limited to 100 characters.
 - Input validation on signup (email format, lengths, required fields), on product creation and on all IDs.
 - MongoDB and mongo-express only listen on localhost in Docker Compose, use credentials from `.env`, and mongo-express needs a login.
-- No known vulnerabilities in the dependencies (govulncheck, December 2026).
+- CI runs `go vet`, the tests, `govulncheck` and `gosec` on every push and pull request.
+
+## Tests
+
+`go test ./...` runs HTTP tests against the real router and a MongoDB database (CI starts one; locally run `docker run --rm -p 127.0.0.1:27017:27017 mongo:7`). Each test uses its own database and drops it afterwards. They check that:
+
+- requests with no token, a forged, unsigned, expired or edited token are rejected with 401
+- passing another user's ID in the URL doesn't let a user see or change that user's cart or address
+- signup ignores IDs, cart and order history sent by the client, and only `ADMIN_EMAILS` users can add products
+- state-changing routes don't respond to GET
+- the login cookie is `HttpOnly`, `Secure` and `SameSite=Strict`
 
 ## Limitations and future work
 
 - No payment integration (orders are cash on delivery) and no stock tracking.
 - There is no refresh endpoint. The refresh token is created but not used, and both tokens are stored in the database in plain text.
 - No rate limiting.
-- No automated tests.
 
 ## Credits
 

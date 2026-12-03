@@ -21,6 +21,9 @@ func DBInstance() *mongo.Client {
 	}
 
 	MONGODB_URL := os.Getenv("MONGODB_URL")
+	if MONGODB_URL == "" {
+		MONGODB_URL = "mongodb://127.0.0.1:27017"
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
